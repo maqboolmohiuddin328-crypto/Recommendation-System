@@ -1,0 +1,21 @@
+sentence-transformers
+transformers[torch]
+uvicorn[standard]
+supabase[async]
+psycopg[binary]
+python-dotenv
+transformers
+scikit-learn
+sqlalchemy
+faiss-cpu
+pgvector
+datasets
+pydantic
+# lightfm
+fastapi
+gotrue
+pandas
+faker
+numpy
+scipy
+tqdm
