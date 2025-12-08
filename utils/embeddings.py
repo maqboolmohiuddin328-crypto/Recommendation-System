@@ -4,6 +4,14 @@ from sentence_transformers import SentenceTransformer
 model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
 EMBEDDING_DIM = 384
 
+def get_embedding(text: str) -> List[float]:
+    """
+    Generate a dense embedding vector for the given text using all-MiniLM-L6-v2.
+    """
+
+    embedding = model.encode(text, normalize_embeddings=True)
+
+    return embedding.tolist()
 
 def get_user_embedding(signals: Dict[str, Any]) -> List[float]:
     """

@@ -1,229 +1,45 @@
-# from dependencies.supabase import get_supabase_client
-# from schemas.response_schema import ResponseSchema
-# from fastapi import APIRouter, Depends
-# from datetime import datetime
-# from supabase import AClient
-
-# router = APIRouter(prefix="/recommendations", tags=["Recommendations"])
-
-
-# def compute_similarity(list1, list2):
-#     """Return number of overlapping elements between two lists."""
-#     if not list1 or not list2:
-#         return 0
-#     return len(set([x.lower() for x in list1]) & set([x.lower() for x in list2]))
-
-
-# @router.get("/{profile_id}")
-# async def get_recommendations(
-#     profile_id: str, limit: int = 20, supabase: AClient = Depends(get_supabase_client)
-# ):
-#     """
-#     HYBRID RECOMMENDATION ENGINE
-
-#     Ranking factors:
-#         - Preferred Genres
-#         - Preferred Platforms (MANDATORY FILTER)
-#         - Country Availability
-#         - Watchlist similarity
-#         - Event history similarity
-#         - Popularity bonus
-#         - Age-based Recency Model (accurate)
-#     """
-#     try:
-#         # ---------------------------------------------------------------------
-#         # 1. Fetch RAW structured user signals
-#         # ---------------------------------------------------------------------
-#         raw_resp = await supabase.rpc(
-#             "get_user_data_raw", {"p_profile_id": profile_id}
-#         ).execute()
-
-#         if not raw_resp.data:
-#             return ResponseSchema(
-#                 status_code=404,
-#                 message="User not found",
-#                 data={}
-#             )
-
-#         user_raw = raw_resp.data
-#         profile = user_raw["profile"]
-
-#         preferred_genres = [g.lower() for g in profile["preferred_genres"]]
-#         preferred_platforms = [p.lower() for p in profile["preferred_platforms"]]
-#         user_country = profile["country"]
-#         user_birth_year = profile["birth_year"]
-#         current_year = datetime.now().year
-#         user_age = current_year - user_birth_year
-
-#         watchlist = user_raw["watchlist"]
-#         events = user_raw["events"]
-
-#         watched_ids = {w["id"] for w in watchlist}
-#         event_ids = {e["id"] for e in events}
-#         exclude_ids = watched_ids | event_ids
-
-#         # ---------------------------------------------------------------------
-#         # 2. Fetch Titles + Availability Data
-#         # ---------------------------------------------------------------------
-#         titles_resp = await supabase.table("titles").select("*").execute()
-#         titles = titles_resp.data
-
-#         availability_resp = await supabase.table("title_availability").select("*").eq("is_available", True).execute()
-#         availability = availability_resp.data
-
-#         availability_map = {}
-#         for av in availability:
-#             tid = av["title_id"]
-#             availability_map.setdefault(tid, []).append(av)
-
-#         ranked_results = []
-
-#         # ---------------------------------------------------------------------
-#         # 3. Score each title
-#         # ---------------------------------------------------------------------
-#         for t in titles:
-#             t_id = t["id"]
-
-#             # Skip watched or already interacted
-#             if t_id in exclude_ids:
-#                 continue
-
-#             t_genres = [g.lower() for g in (t["genres"] or [])]
-#             release_year = t["release_year"]
-#             title_avail_list = availability_map.get(t_id, [])
-
-#             # -----------------------------------------------------------------
-#             # A. Mandatory Platform Filter
-#             # -----------------------------------------------------------------
-#             platform_matches = [
-#                 av for av in title_avail_list
-#                 if av["platform"].lower() in preferred_platforms
-#             ]
-
-#             if len(platform_matches) == 0:
-#                 continue  # DO NOT show titles outside user's platforms
-
-#             # -----------------------------------------------------------------
-#             # B. Genre Match
-#             # -----------------------------------------------------------------
-#             genre_score = compute_similarity(preferred_genres, t_genres) * 3
-
-#             # -----------------------------------------------------------------
-#             # C. Watchlist Similarity
-#             # -----------------------------------------------------------------
-#             wl_score = 0
-#             for wl in watchlist:
-#                 wl_genres = [g.lower() for g in (wl["genres"] or [])]
-#                 wl_score += compute_similarity(wl_genres, t_genres) * 2
-
-#             # -----------------------------------------------------------------
-#             # D. Event Similarity
-#             # -----------------------------------------------------------------
-#             ev_score = 0
-#             for ev in events:
-#                 ev_genres = [g.lower() for g in (ev["genres"] or [])]
-#                 ev_score += compute_similarity(ev_genres, t_genres)
-
-#             # -----------------------------------------------------------------
-#             # E. Popularity Bonus
-#             # -----------------------------------------------------------------
-#             popularity_score = (t["popularity"] or 0) * 0.08
-
-#             # -----------------------------------------------------------------
-#             # F. Age-Based Recency Model
-#             # -----------------------------------------------------------------
-#             recency_score = 0
-
-#             if release_year:
-#                 title_age = current_year - release_year
-#                 age_diff = abs(user_age - title_age)
-
-#                 # Age affinity
-#                 if age_diff < 5:
-#                     recency_score += 7
-#                 elif age_diff < 10:
-#                     recency_score += 5
-#                 elif age_diff < 20:
-#                     recency_score += 3
-#                 else:
-#                     recency_score += 1
-
-#                 # Nostalgia bonus (ages 25–50)
-#                 if 25 <= user_age <= 50:
-#                     if (user_birth_year + 12) <= release_year <= (user_birth_year + 22):
-#                         recency_score += 6
-
-#                 # Modern movie bias (for younger audience)
-#                 if user_age <= 30 and release_year >= current_year - 2:
-#                     recency_score += 4
-
-#                 # Kids old-movie penalty
-#                 if user_age <= 15 and release_year < 2010:
-#                     recency_score -= 5
-
-#             # -----------------------------------------------------------------
-#             # G. Platform + Country Score
-#             # -----------------------------------------------------------------
-#             platform_score = 0
-#             country_score = 0
-
-#             for av in platform_matches:
-#                 platform_score += 6  # since platform match is mandatory
-
-#                 if av["countries"]:
-#                     if user_country.lower() in [c.lower() for c in av["countries"]]:
-#                         country_score += 8
-
-#             # -----------------------------------------------------------------
-#             # FINAL SCORE
-#             # -----------------------------------------------------------------
-#             final_score = (
-#                 genre_score +
-#                 wl_score +
-#                 ev_score +
-#                 popularity_score +
-#                 recency_score +
-#                 platform_score +
-#                 country_score
-#             )
-
-#             ranked_results.append({
-#                 "title_id": t_id,
-#                 "name": t["name"],
-#                 "genres": t["genres"],
-#                 "popularity": t["popularity"],
-#                 "release_year": release_year,
-#                 "availability": title_avail_list,
-#                 "score": final_score
-#             })
-
-#         ranked_results.sort(key=lambda x: x["score"], reverse=True)
-#         recommendations = ranked_results[:limit]
-
-#         return ResponseSchema(
-#             message="Recommendations generated successfully",
-#             status_code=200,
-#             data=recommendations,
-#         )
-
-#     except Exception as e:
-#         return ResponseSchema(status_code=500, message=str(e))
-
-
 from dependencies.supabase import get_supabase_client
+from dependencies.redis import get_cache, set_cache
 from schemas.response_schema import ResponseSchema
+from utils.cache import generate_cache_key
+from utils.embeddings import get_embedding
 from fastapi import APIRouter, Depends
-from datetime import datetime
 from supabase import AClient
-import asyncio
+import json, traceback
 
 router = APIRouter(prefix="/recommendations", tags=["Recommendations"])
 
 
-def compute_similarity(list1, list2):
-    if not list1 or not list2:
-        return 0
-    return len(set(x.lower() for x in list1) & set(x.lower() for x in list2))
+def indent_block(text, indent="  "):
+    return "\n".join(
+        indent + line if line.strip() else line for line in text.split("\n")
+    )
+
+
+def build_title_string(row):
+    genres = " ".join(row["genres"])
+    keywords = " ".join(row["keywords"])
+
+    title_string = f"""{row["name"]}
+- Synopsys: {row["synopsis"]}
+- Keywords: {keywords}
+- Genres: {genres}
+- Cast:
+"""
+
+    for idx, member in enumerate(row["cast"], start=1):
+        title_string += f"""  {idx}. {member}
+"""
+
+    #     title_string += "- Crew:\n"
+
+    #     for idx, member in enumerate(row["crew"], start=1):
+    #         title_string += f"""  {idx}. {member["name"]}
+    #     - Job: {member["job"]}
+    #     - Department: {member["department"]}
+    # """
+
+    return title_string
 
 
 @router.get("/{profile_id}")
@@ -231,194 +47,120 @@ async def get_recommendations(
     profile_id: str, limit: int = 20, supabase: AClient = Depends(get_supabase_client)
 ):
     """
-    EXTREME PERFORMANCE VERSION
-    - Single batched queries
-    - Only required fields
-    - Mandatory platform filtering in SQL
-    - Age-based scoring
+    Generate personalized recommendations for a user profile.
+    Cached for 10 minutes to improve performance.
     """
-    try:
-        # ---------------------------------------------------------------
-        # 1) GET USER DATA (RAW JSON) + TITLES (WITH AVAILABILITY)
-        #    Run in parallel using asyncio.gather
-        # ---------------------------------------------------------------
-        user_data_task = supabase.rpc(
-            "get_user_data_raw", {"p_profile_id": profile_id}
-        ).execute()
 
-        # Titles + availability in one JOIN call
-        titles_task = supabase.table("titles").select(
-            """
-            id,
-            name,
-            genres,
-            popularity,
-            release_year,
-            title_availability (
-                platform,
-                countries,
-                countries_code,
-                is_available
-            )
-            """
-        ).execute()
+    # Generate cache key
+    cache_key = generate_cache_key("recommendations", profile_id, limit=limit)
 
-        user_resp, titles_resp = await asyncio.gather(user_data_task, titles_task)
-
-        # ---------------------------------------------------------------
-        # 2) Validate user
-        # ---------------------------------------------------------------
-        user_raw = user_resp.data
-        if not user_raw:
+    # Try to get from cache
+    cached_data = await get_cache(cache_key)
+    if cached_data:
+        try:
+            cached_response = json.loads(cached_data)
+            print(f"✅ Cache hit for {cache_key}")
             return ResponseSchema(
-                status_code=404, message="User not found", data={}
+                status_code=cached_response["status_code"],
+                message=cached_response["message"],
+                data=cached_response["data"],
             )
+        except json.JSONDecodeError:
+            pass
 
-        profile = user_raw["profile"]
-        watchlist = user_raw["watchlist"]
-        events = user_raw["events"]
+    try:
+        user_data_resp = await supabase.rpc(
+            "get_user_data", {"p_profile_id": profile_id}
+        ).execute()
+        user_data = user_data_resp.data
+        if not user_data:
+            return ResponseSchema(
+                status_code=404,
+                message="Profile not found or no user data available",
+            )
+        print("User data retrieved:", user_data)
+
+        profile = user_data["profile"]
+        watchlist = user_data["watchlist"]
+        events = user_data["events"]
 
         preferred_genres = [g.lower() for g in profile["preferred_genres"]]
         preferred_platforms = [p.lower() for p in profile["preferred_platforms"]]
-        user_country = profile["country"]
-        user_birth_year = profile["birth_year"]
-        user_age = datetime.now().year - user_birth_year
 
-        watched_ids = {w["id"] for w in watchlist}
-        event_ids = {e["id"] for e in events}
-        exclude_ids = watched_ids | event_ids
+        user_text = f"""{profile["name"]}
+- Birth Year: {profile["birth_year"]}
+- Country: {profile["country"]}
+- Preferred Genres: {", ".join(preferred_genres)}
+- Preferred Platforms: {", ".join(preferred_platforms)}
+"""
 
-        titles = titles_resp.data
+        # ---------------------------
+        # WATCHLIST WITH INDENTED TITLES
+        # ---------------------------
 
-        ranked = []
+        if len(watchlist) == 0:
+            user_text += "- Watchlist: No Titles in Watchlist\n"
+            user_text += "- Events: No Titles in Events\n"
+        else:
+            user_text += "- Watchlist:\n"
 
-        # ---------------------------------------------------------------
-        # 3) SCORE TITLES (FASTEST POSSIBLE PYTHON LOOP)
-        # ---------------------------------------------------------------
-        for t in titles:
-            t_id = t["id"]
+        for i, wl in enumerate(watchlist, start=1):
+            if wl:
+                raw_block = build_title_string(wl)
+                title_block = indent_block(raw_block, indent="    ")
+            else:
+                title_block = f"    (Title Not Found: {wl})"
 
-            if t_id in exclude_ids:
-                continue
-
-            t_genres = [g.lower() for g in (t["genres"] or [])]
-            release_year = t["release_year"]
-
-            availability = t.get("title_availability") or []
-
-            # -----------------------------------------------------------
-            # Mandatory platform filter
-            # -----------------------------------------------------------
-            valid_avails = [
-                av for av in availability
-                if av["is_available"] is True
-                and av["platform"].lower() in preferred_platforms
-            ]
-
-            if not valid_avails:
-                continue
-
-            # -----------------------------------------------------------
-            # A. Genre score
-            # -----------------------------------------------------------
-            genre_score = compute_similarity(preferred_genres, t_genres) * 3
-
-            # -----------------------------------------------------------
-            # B. Watchlist similarity score
-            # -----------------------------------------------------------
-            wl_score = 0
-            for wl in watchlist:
-                wl_score += compute_similarity(
-                    [g.lower() for g in wl["genres"]], t_genres
-                ) * 2
-
-            # -----------------------------------------------------------
-            # C. Event similarity
-            # -----------------------------------------------------------
-            ev_score = 0
-            for ev in events:
-                ev_score += compute_similarity(
-                    [g.lower() for g in ev["genres"]], t_genres
-                )
-
-            # -----------------------------------------------------------
-            # D. Popularity bonus
-            # -----------------------------------------------------------
-            popularity_score = (t["popularity"] or 0) * 0.08
-
-            # -----------------------------------------------------------
-            # E. Age-Based Recency Model
-            # -----------------------------------------------------------
-            recency_score = 0
-            if release_year:
-                title_age = datetime.now().year - release_year
-                age_diff = abs(user_age - title_age)
-
-                # Closer to user's age = more relatable
-                if age_diff < 5:
-                    recency_score += 7
-                elif age_diff < 10:
-                    recency_score += 5
-                elif age_diff < 20:
-                    recency_score += 3
-                else:
-                    recency_score += 1
-
-                # Nostalgia (for ages 25–50)
-                if 25 <= user_age <= 50:
-                    if (user_birth_year + 12) <= release_year <= (user_birth_year + 22):
-                        recency_score += 6
-
-                # Modern movies for young users
-                if user_age <= 30 and release_year >= datetime.now().year - 2:
-                    recency_score += 4
-
-                # Avoid very old movies for kids
-                if user_age <= 15 and release_year < 2010:
-                    recency_score -= 5
-
-            # -----------------------------------------------------------
-            # F. Platform + Country score
-            # -----------------------------------------------------------
-            platform_score = 6 * len(valid_avails)
-            country_score = 0
-
-            for av in valid_avails:
-                if user_country.lower() in [c.lower() for c in av["countries"]]:
-                    country_score += 8
-
-            # -----------------------------------------------------------
-            # FINAL SCORE
-            # -----------------------------------------------------------
-            score = (
-                genre_score +
-                wl_score +
-                ev_score +
-                popularity_score +
-                recency_score +
-                platform_score +
-                country_score
+            user_text += (
+                f"  {i}. ({wl['status']} - {wl['timestamp']})\n{title_block}\n"
             )
 
-            ranked.append({
-                "title_id": t_id,
-                "name": t["name"],
-                "genres": t["genres"],
-                "popularity": t["popularity"],
-                "release_year": release_year,
-                "availability": availability,
-                "score": score
-            })
+        if len(events) == 0:
+            user_text += "- Events: No Titles in Events\n"
+        else:
+            user_text += "- Events:\n"
 
-        # Final ranking
-        ranked.sort(key=lambda x: x["score"], reverse=True)
-        recommendations = ranked[:limit]
+        # ---------------------------
+        # EVENTS WITH INDENTED TITLES
+        # ---------------------------
+        for i, ev in enumerate(events, start=1):
+            if ev:
+                raw_block = build_title_string(ev)
+                title_block = indent_block(raw_block, indent="    ")
+            else:
+                title_block = f"    (Title Not Found: {ev})"
 
-        return ResponseSchema(
+            user_text += f"""  {i}. {ev['event_type']} on {ev['platform']} from {ev['source']} - {ev['timestamp']}\n{title_block}\n"""
+
+        user_embedding = get_embedding(user_text)
+
+        similar_titles_resp = await supabase.rpc(
+            "get_similar_titles",
+            {"profile_id": profile_id, "user_embedding": user_embedding, "limit_count": limit},
+        ).execute()
+        similar_titles = similar_titles_resp.data
+
+        response = ResponseSchema(
             status_code=200,
             message="Recommendations generated successfully",
-            data=recommendations,
+            data=similar_titles,
         )
 
+        # Cache the successful response for 10 minutes
+        try:
+            cache_value = json.dumps(
+                {
+                    "status_code": 200,
+                    "message": "Recommendations generated successfully",
+                    "data": similar_titles,
+                }
+            )
+            await set_cache(cache_key, cache_value, expire=600)
+            print(f"💾 Cached response for {cache_key}")
+        except Exception as cache_error:
+            print(f"Failed to cache: {cache_error}")
+
+        return response
     except Exception as e:
+        traceback.print_exc()
         return ResponseSchema(status_code=500, message=str(e))

@@ -19,3 +19,5 @@ faker
 numpy
 scipy
 tqdm
+redis
+aioredis

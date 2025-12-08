@@ -29,7 +29,7 @@ class Title(Base, TimestampedModel):
     reviews = Column(Float, default=0.0, nullable=True)
     popularity = Column(Float, default=0.0)
     cast = Column(ARRAY(String), default=[])
-    crew = Column(ARRAY(String), default=[])
+    keywords = Column(ARRAY(String), default=[])
     release_year = Column(Integer)
     poster_url = Column(String)
 

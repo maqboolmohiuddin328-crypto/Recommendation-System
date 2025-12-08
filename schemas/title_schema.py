@@ -30,7 +30,7 @@ class TitleSchema(BaseModel):
     reviews: Optional[float]
     popularity: float
     cast: List[str] = []
-    crew: List[str] = []
+    keywords: List[str] = []
     release_year: Optional[int]
     poster_url: Optional[str]
 

@@ -36,13 +36,21 @@ class RequestTimingMiddleware(BaseHTTPMiddleware):
 
 async def lifespan(app: FastAPI):
     import dependencies.supabase as supa_module
+    import dependencies.redis as redis_module
 
     supa_module.supabase_client = await acreate_client(
         os.getenv("SUPABASE_URL"), os.getenv("SUPABASE_KEY")
     )
 
     print("Supabase initialized:", supa_module.supabase_client is not None)
+    
+    # Initialize Redis
+    await redis_module.init_redis()
+    
     yield
+    
+    # Cleanup Redis on shutdown
+    await redis_module.close_redis()
 
 
 app = FastAPI(

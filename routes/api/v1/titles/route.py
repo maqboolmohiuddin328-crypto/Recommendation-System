@@ -3,9 +3,12 @@ from models.title_model import Title, TitleAvailability
 from dependencies.supabase import get_supabase_client
 from utils.model_mapper import map_supabase_to_model
 from schemas.response_schema import ResponseSchema
+from utils.cache import generate_cache_key
+from dependencies.redis import get_cache, set_cache
 from fastapi import APIRouter, Depends, Query
 from supabase import AClient
 from typing import List
+import json
 
 router = APIRouter(prefix="/titles", tags=["Titles"])
 
@@ -16,7 +19,21 @@ async def get_all_titles(
     limit: int = Query(20, ge=1, le=100),
     supabase: AClient = Depends(get_supabase_client),
 ):
-    """Fetch all titles."""
+    """Fetch all titles. Cached for 5 minutes."""
+
+    # Generate cache key
+    cache_key = generate_cache_key("titles", page=page, limit=limit)
+
+    # Try to get from cache
+    cached_data = await get_cache(cache_key)
+    if cached_data:
+        try:
+            cached_response = json.loads(cached_data)
+            print(f"✅ Cache hit for {cache_key}")
+            return ResponseSchema(**cached_response)
+        except json.JSONDecodeError:
+            pass
+
     try:
         offset = (page - 1) * limit
 
@@ -33,7 +50,9 @@ async def get_all_titles(
             return ResponseSchema(message="No titles found", status_code=404)
 
         count_resp = (
-            await supabase.table("titles").select("*id", count="exact", head=True).execute()
+            await supabase.table("titles")
+            .select("*id", count="exact", head=True)
+            .execute()
         )
         total_items = count_resp.count or 0
         total_pages = (total_items + limit - 1) // limit
@@ -43,16 +62,32 @@ async def get_all_titles(
         #     for row in rows
         # ]
 
-        return ResponseSchema(
+        resp_data = {
+            "items": rows,
+            "page": page,
+            "total_items": total_items,
+            "total_pages": total_pages,
+        }
+
+        response = ResponseSchema(
             message="Titles fetched successfully",
             status_code=200,
-            data={
-                "items": rows,
-                "page": page,
-                "total_items": total_items,
-                "total_pages": total_pages,
-            },
+            data=resp_data,
         )
+
+        # Cache the successful response for 5 minutes
+        try:
+            cache_value = json.dumps({
+                "status_code": 200,
+                "message": "Titles fetched successfully",
+                "data": resp_data
+            })
+            await set_cache(cache_key, cache_value, expire=300)
+            print(f"💾 Cached response for {cache_key}")
+        except Exception as cache_error:
+            print(f"Failed to cache: {cache_error}")
+
+        return response
 
     except Exception as e:
         return ResponseSchema(status_code=500, message=str(e))
@@ -62,6 +97,25 @@ async def get_all_titles(
 async def get_title_by_id(
     title_id: str, supabase: AClient = Depends(get_supabase_client)
 ):
+    """Get title by ID. Cached for 10 minutes."""
+
+    # Generate cache key
+    cache_key = generate_cache_key("title", title_id)
+
+    # Try to get from cache
+    cached_data = await get_cache(cache_key)
+    if cached_data:
+        try:
+            cached_response = json.loads(cached_data)
+            print(f"✅ Cache hit for {cache_key}")
+            return ResponseSchema(
+                message=cached_response["message"],
+                status_code=cached_response["status_code"],
+                data=cached_response["data"],
+            )
+        except json.JSONDecodeError:
+            pass
+
     try:
         title_resp = (
             await supabase.table("titles")
@@ -95,11 +149,25 @@ async def get_title_by_id(
         final = title_obj.model_dump(mode="json")
         final["availability"] = availability_objects
 
-        return ResponseSchema(
+        response = ResponseSchema(
             message="Title fetched successfully",
             status_code=200,
             data=final,
         )
+
+        # Cache the successful response for 10 minutes
+        try:
+            cache_value = json.dumps({
+                "status_code": 200,
+                "message": "Title fetched successfully",
+                "data": final
+            })
+            await set_cache(cache_key, cache_value, expire=600)
+            print(f"💾 Cached response for {cache_key}")
+        except Exception as cache_error:
+            print(f"Failed to cache: {cache_error}")
+
+        return response
 
     except Exception as e:
         return ResponseSchema(status_code=500, message=str(e))
