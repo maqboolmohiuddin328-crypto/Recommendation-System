@@ -8,7 +8,7 @@ title embeddings using sentence transformers and storing them in Supabase.
 import logging
 import os
 from dataclasses import dataclass
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 from dotenv import load_dotenv
 from sentence_transformers import SentenceTransformer
 from supabase import Client, create_client
@@ -28,7 +28,8 @@ class EmbeddingConfig:
     """Configuration for embedding generation."""
 
     model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
-    batch_size: int = 1000
+    fetch_batch_size: int = 1000
+    embed_batch_size: int = 100
     supabase_url: Optional[str] = None
     supabase_key: Optional[str] = None
 
@@ -90,7 +91,7 @@ class SupabaseService:
 
     def fetch_titles_without_embeddings(
         self, offset: int, limit: int
-    ) -> List[Dict[str, any]]:
+    ) -> List[Dict[str, Any]]:
         """
         Fetch titles that don't have embeddings.
 
@@ -114,7 +115,7 @@ class SupabaseService:
             logger.error(f"Error fetching titles without embeddings: {e}")
             raise
 
-    def fetch_title_details(self, title_id: str) -> Dict[str, any]:
+    def fetch_title_details(self, title_id: str) -> Dict[str, Any]:
         """
         Fetch detailed information for a specific title.
 
@@ -158,12 +159,39 @@ class SupabaseService:
             logger.error(f"Error inserting embedding for title ID {title_id}: {e}")
             raise
 
+    def fetch_titles_details_bulk(self, ids: List[str]) -> List[Dict[str, Any]]:
+        """Fetch title details for a batch of IDs."""
+        if not ids:
+            return []
+        try:
+            response = (
+                self.client.table("titles")
+                .select("*, title_availability!left(*)")
+                .in_("id", ids)
+                .execute()
+            )
+            return response.data
+        except Exception as e:
+            logger.error(f"Error fetching bulk title details: {e}")
+            raise
+
+    def insert_embeddings_bulk(self, records: List[Dict[str, Any]]) -> None:
+        """Insert multiple embeddings in a single request."""
+        if not records:
+            return
+        try:
+            self.client.table("title_embeddings").insert(records).execute()
+            logger.debug(f"Inserted {len(records)} embeddings in bulk")
+        except Exception as e:
+            logger.error(f"Error bulk inserting embeddings: {e}")
+            raise
+
 
 class TitleTextBuilder:
     """Builder class for creating title text representations."""
 
     @staticmethod
-    def build_title_block(title_data: Dict[str, any]) -> str:
+    def build_title_block(title_data: Dict[str, Any]) -> str:
         """
         Build a comprehensive text block for a title.
 
@@ -190,9 +218,7 @@ class TitleTextBuilder:
         ]
 
         availability_info = ["- Availability:"]
-        for idx, availability in enumerate(
-            title_data.get("title_availability", []), 1
-        ):
+        for idx, availability in enumerate(title_data.get("title_availability", []), 1):
             availability_info.extend(
                 [
                     f"  {idx}. {availability['platform']}",
@@ -207,9 +233,6 @@ class TitleTextBuilder:
 class TitleEmbeddingGenerator:
     """Main class for generating and managing title embeddings."""
 
-    # from sentence_transformers import SentenceTransformer
-    # model = SentenceTransformer("sentence-transformers/all-MiniLM-L6-v2")
-    
     def __init__(self, config: Optional[EmbeddingConfig] = None):
         """
         Initialize the embedding generator.
@@ -247,10 +270,10 @@ class TitleEmbeddingGenerator:
         while offset < total_titles:
             logger.info(f"Fetching titles without embeddings (offset: {offset})")
             titles = self.supabase_service.fetch_titles_without_embeddings(
-                offset, self.config.batch_size
+                offset, self.config.fetch_batch_size
             )
             ids.extend([item["id"] for item in titles])
-            offset += self.config.batch_size
+            offset += self.config.fetch_batch_size
 
         logger.info(f"Found {len(ids)} titles without embeddings")
         return ids
@@ -267,9 +290,50 @@ class TitleEmbeddingGenerator:
         """
         title_data = self.supabase_service.fetch_title_details(title_id)
         title_text = self.text_builder.build_title_block(title_data)
-        print("Title text for embedding:", title_text)
         embedding = self.model.encode(title_text)
         return embedding.tolist()
+
+    def _generate_embeddings_batch(
+        self, title_records: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Generate embeddings for a batch of titles."""
+        texts: List[str] = []
+        ordered_ids: List[str] = []
+
+        for record in title_records:
+            if not record:
+                continue
+            title_id = record.get("id")
+            if not title_id:
+                logger.warning("Encountered title record without an ID; skipping")
+                continue
+            ordered_ids.append(title_id)
+            texts.append(self.text_builder.build_title_block(record))
+
+        if not texts:
+            return []
+
+        embeddings = self.model.encode(texts)
+
+        records: List[Dict[str, Any]] = []
+        for title_id, embedding in zip(ordered_ids, embeddings):
+            embedding_list = embedding.tolist()
+            records.append(
+                {
+                    "title_id": title_id,
+                    "embedding": embedding_list,
+                    "dimension": len(embedding_list),
+                }
+            )
+
+        return records
+
+    @staticmethod
+    def _chunked(items: List[str], size: int) -> List[List[str]]:
+        """Yield successive chunks from a list."""
+        if size <= 0:
+            raise ValueError("Chunk size must be greater than zero")
+        return [items[i : i + size] for i in range(0, len(items), size)]
 
     def _process_and_insert_embeddings(self, title_ids: List[str]) -> None:
         """
@@ -281,14 +345,24 @@ class TitleEmbeddingGenerator:
         total = len(title_ids)
         logger.info(f"Starting embedding generation for {total} titles")
 
-        for idx, title_id in enumerate(title_ids, 1):
+        for batch_index, batch_ids in enumerate(
+            self._chunked(title_ids, self.config.embed_batch_size), 1
+        ):
+            logger.info(f"Processing batch {batch_index} (size: {len(batch_ids)})")
             try:
-                logger.info(f"Processing title {idx}/{total} (ID: {title_id})")
-                embedding = self._generate_embedding_for_title(title_id)
-                self.supabase_service.insert_embedding(title_id, embedding)
+                titles = self.supabase_service.fetch_titles_details_bulk(batch_ids)
+                records = self._generate_embeddings_batch(titles)
+
+                if not records:
+                    logger.warning(
+                        f"Batch {batch_index} produced no embeddings; skipping insert"
+                    )
+                    continue
+
+                self.supabase_service.insert_embeddings_bulk(records)
             except Exception as e:
                 logger.error(
-                    f"Failed to process title {title_id}: {e}", exc_info=True
+                    f"Failed to process batch {batch_index}: {e}", exc_info=True
                 )
                 continue
 
