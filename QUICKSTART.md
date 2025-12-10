@@ -46,7 +46,7 @@ pip install -r requirements.txt
 
 ### Step 3: Configure Environment
 
-Add to your `.env` file (or create one from `.env.example`):
+Add to your `.env` file (or create one from `example`):
 ```env
 REDIS_URL=redis://localhost:6379
 ```

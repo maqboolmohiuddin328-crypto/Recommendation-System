@@ -11,11 +11,6 @@ Complete guide for deploying the Recommendation System using Docker and Docker C
 ## 🏗️ Architecture
 
 ```
-┌─────────────────────────────────────────┐
-│           Nginx (Optional)              │
-│         Reverse Proxy + SSL             │
-└──────────────┬──────────────────────────┘
-               │
 ┌──────────────▼──────────────────────────┐
 │      FastAPI Application                │
 │  - Recommendation Engine                │
@@ -39,23 +34,21 @@ Complete guide for deploying the Recommendation System using Docker and Docker C
 | `docker-compose.prod.yml` | Production services with Nginx |
 | `.dockerignore` | Files excluded from Docker build |
 | `redis.conf` | Redis production configuration |
-| `nginx.conf` | Nginx reverse proxy configuration |
 | `deploy.sh` | Linux/Mac deployment script |
 | `deploy.bat` | Windows deployment script |
 
 ## 🚀 Quick Start
 
+#### Configure environment
+create .env file and write creds.
+
 ### Windows
 
 ```powershell
-# 1. Configure environment
-copy .env.example .env
-# Edit .env with your Supabase credentials
-
-# 2. Start services
+# 1. Start services
 .\deploy.bat development up
 
-# 3. Access application
+# 2. Access application
 # API: http://localhost:8000
 # Docs: http://localhost:8000/docs
 ```
@@ -66,14 +59,10 @@ copy .env.example .env
 # 1. Make deploy script executable
 chmod +x deploy.sh
 
-# 2. Configure environment
-cp .env.example .env
-# Edit .env with your Supabase credentials
-
-# 3. Start services
+# 2. Start services
 ./deploy.sh development up
 
-# 4. Access application
+# 3. Access application
 # API: http://localhost:8000
 # Docs: http://localhost:8000/docs
 ```
@@ -353,12 +342,6 @@ Update `.env`:
 REDIS_URL=redis://:your_strong_password_here@redis:6379
 ```
 
-### 3. Use HTTPS in Production
-
-1. Obtain SSL certificates (Let's Encrypt)
-2. Update `nginx.conf` with SSL configuration
-3. Mount certificates as volumes
-
 ### 4. Network Security
 
 ```yaml
@@ -413,12 +396,6 @@ docker-compose up -d --scale app=3
 CMD ["uvicorn", "app:app", "--host", "0.0.0.0", "--port", "8000", "--workers", "4"]
 ```
 
-### Nginx Caching
-
-Already configured in `nginx.conf`:
-- Proxy cache for static responses
-- 5-minute cache for titles/recommendations
-- Rate limiting (10 req/s per IP)
 
 ## 🐛 Troubleshooting
 
