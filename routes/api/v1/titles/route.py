@@ -30,7 +30,11 @@ async def get_all_titles(
         try:
             cached_response = json.loads(cached_data)
             print(f"✅ Cache hit for {cache_key}")
-            return ResponseSchema(**cached_response)
+            return ResponseSchema(
+                status_code=cached_response["status_code"],
+                message=cached_response["message"],
+                data=cached_response["data"]
+            )
         except json.JSONDecodeError:
             pass
 
@@ -57,13 +61,13 @@ async def get_all_titles(
         total_items = count_resp.count or 0
         total_pages = (total_items + limit - 1) // limit
 
-        # result = [
-        #     map_supabase_to_model(row, Title, TitleSchema).model_dump(mode="json")
-        #     for row in rows
-        # ]
+        result = [
+            map_supabase_to_model(row, Title, TitleSchema).model_dump(mode="json")
+            for row in rows
+        ]
 
         resp_data = {
-            "items": rows,
+            "items": result,
             "page": page,
             "total_items": total_items,
             "total_pages": total_pages,

@@ -106,7 +106,7 @@ async def get_recommendations(
         sim = await supabase.rpc(
             "get_similar_titles",
             {
-                "profile_id": profile_id,
+                "p_profile_id": profile_id,
                 "user_embedding": user_embedding,
                 "limit_count": limit
             },
